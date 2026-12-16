@@ -8,7 +8,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { useNavigationStore } from "@/store/navigation";
 import { log } from "@/lib/logger";
 import { changeLanguage } from "@/i18n";
-import { checkForUpdates } from "@/lib/update-checker";
 
 type ConnectionStatus = "idle" | "loading" | "connected" | "error";
 
@@ -32,8 +31,8 @@ interface ConfigState {
     credentials: ResolvedCredentials | null;
     status: ConnectionStatus;
     error: string | null;
-    /** Available update info, null if no update or not checked */
-    updateAvailable: { version: string; url: string } | null;
+    /** Version of the downloaded update waiting to be installed */
+    updateReady: string | null;
     /** Cluster of the last connection attempt (used to retry after an SSO login) */
     lastClusterName: string | null;
     /** Set when the connection (or a credential refresh) needs `aws sso login` */
@@ -59,7 +58,7 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
     credentials: null,
     status: "idle",
     error: null,
-    updateAvailable: null,
+    updateReady: null,
     lastClusterName: null,
     ssoLoginRequired: false,
     ssoLoginPending: false,
@@ -81,15 +80,6 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
                 status: "idle",
             });
             changeLanguage(config.language);
-
-            // Check for updates in the background (non-blocking)
-            if (config.updateUrl) {
-                checkForUpdates(config.updateUrl).then((result) => {
-                    if (result?.hasUpdate) {
-                        set({ updateAvailable: { version: result.latestVersion, url: result.downloadUrl } });
-                    }
-                });
-            }
         } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
             log.config.error(`Failed to load configuration: ${message}`);

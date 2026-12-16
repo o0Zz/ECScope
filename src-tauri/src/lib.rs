@@ -19,12 +19,36 @@ struct AwsFiles {
     config: String,
 }
 
+/// Copy the config out of the macOS app bundle, which every update replaces. Never overwrites `home`.
+#[cfg(any(target_os = "macos", test))]
+fn keep_bundle_config(bundle: &std::path::Path, home: &std::path::Path) -> std::io::Result<()> {
+    if home.exists() || !bundle.exists() {
+        return Ok(());
+    }
+    if let Some(dir) = home.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    fs::copy(bundle, home).map(|_| ())
+}
+
 #[tauri::command]
 fn read_app_config() -> Result<String, String> {
+    let next_to_exe = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("ecscope.config.json")));
+
+    #[cfg(target_os = "macos")]
+    let home = dirs::home_dir().map(|h| h.join(".ecscope").join("ecscope.config.json"));
+    #[cfg(target_os = "macos")]
+    if let (Some(bundle), Some(home)) = (&next_to_exe, &home) {
+        keep_bundle_config(bundle, home)
+            .map_err(|e| format!("Failed to copy the config to {}: {}", home.display(), e))?;
+    }
+
     let candidates = vec![
-        std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.join("ecscope.config.json"))),
+        #[cfg(target_os = "macos")]
+        home,
+        next_to_exe,
         std::env::current_dir()
             .ok()
             .map(|d| d.join("ecscope.config.json")),
@@ -118,35 +142,10 @@ async fn aws_sso_login(profile: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Restart after an update. Windows doesn't need it: the installer reopens the app.
 #[tauri::command]
-async fn fetch_url(url: String) -> Result<String, String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| format!("HTTP client error: {}", e))?;
-
-    let response = client
-        .get(&url)
-        .header("User-Agent", "ECScope")
-        .send()
-        .await
-        .map_err(|e| format!("HTTP request failed: {}", e))?;
-
-    if !response.status().is_success() {
-        return Err(format!("HTTP {}", response.status()));
-    }
-
-    let body = response
-        .text()
-        .await
-        .map_err(|e| format!("Failed to read response: {}", e))?;
-
-    // Cap at 1MB for safety
-    if body.len() > 1_048_576 {
-        return Err("Response too large".to_string());
-    }
-
-    Ok(body)
+fn restart_app(app: tauri::AppHandle) {
+    app.restart()
 }
 
 #[derive(Deserialize)]
@@ -815,6 +814,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -830,7 +830,7 @@ pub fn run() {
             read_aws_files,
             export_aws_credentials,
             aws_sso_login,
-            fetch_url,
+            restart_app,
             open_ssm_session,
             open_ecs_exec,
             open_rdp_session,
@@ -849,6 +849,26 @@ mod tests {
 
     fn wait_on(output: &str) -> Result<(), String> {
         tauri::async_runtime::block_on(wait_for_tunnel_ready(&mut output.as_bytes()))
+    }
+
+    #[test]
+    fn bundle_config_is_copied_home_once() {
+        let dir = std::env::temp_dir().join(format!("ecscope-test-{}", std::process::id()));
+        let (bundle, home) = (dir.join("bundle.json"), dir.join(".ecscope").join("home.json"));
+        fs::create_dir_all(&dir).unwrap();
+
+        keep_bundle_config(&bundle, &home).unwrap();
+        assert!(!home.exists(), "nothing to copy");
+
+        fs::write(&bundle, "first").unwrap();
+        keep_bundle_config(&bundle, &home).unwrap();
+        assert_eq!(fs::read_to_string(&home).unwrap(), "first");
+
+        fs::write(&bundle, "second").unwrap();
+        keep_bundle_config(&bundle, &home).unwrap();
+        assert_eq!(fs::read_to_string(&home).unwrap(), "first", "the home config is never overwritten");
+
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

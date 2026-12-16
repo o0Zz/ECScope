@@ -22,7 +22,7 @@ ECScope is a modern, cross-platform desktop application for exploring, monitorin
 - **EC2 / RDS Dashboard** — VPC-filtered EC2 and RDS instances with CloudWatch metrics; SSM shell, and RDP over an SSM tunnel for Windows instances
 - **Deployment Management** — View deployment history with rollback capability
 - **Metrics Charting** — CloudWatch metrics with configurable time ranges (service, ALB, NLB, EC2, RDS)
-- **Auto-Update** — Checks for new versions and notifies in sidebar
+- **Auto-Update** — Downloads new versions from GitHub Releases in the background; installs on restart or close
 - **i18n** — English and English with emoji status prefixes
 
 
@@ -63,14 +63,13 @@ Download the latest release from the [Releases](https://github.com/o0Zz/ECScope/
 
 ### Configuration
 
-Create an `ecscope.config.json` file next to the executable (or in the current working directory):
+Create an `ecscope.config.json` file next to the executable (or in the current working directory). On macOS use `~/.ecscope/ecscope.config.json`: updates replace the app bundle, so a config found inside it is copied there once and then ignored.
 
 ```json
 {
     "refreshPeriodSeconds": 10,
     "theme": "dark",
     "language": "en",
-    "updateUrl": "https://raw.githubusercontent.com/o0Zz/ECScope/main/latest.json",
     "clusters": [
         {
             "profile": "my-profile1",
@@ -91,7 +90,6 @@ Create an `ecscope.config.json` file next to the executable (or in the current w
 | `refreshPeriodSeconds` | Polling interval for data refresh (seconds) |
 | `theme` | `dark` or `light` |
 | `language` | Locale code: `en` or `en-emoji` |
-| `updateUrl` | URL to `latest.json` for auto-update checks (optional) |
 
 ### Cluster configuration
 
@@ -130,6 +128,16 @@ npx tauri dev
 npx tauri build
 ```
 
+### Release
+
+```bash
+git tag vX.Y.Z && git push origin vX.Y.Z
+```
+
+CI builds every platform into a draft GitHub Release. Installed apps update once you publish it.
+
+Updates are signed: CI needs the `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` repository secrets. Their public key is in `src-tauri/tauri.conf.json`. If the private key is lost, installed apps can no longer update.
+
 ### Fix ESLint 
 
 ```bash
@@ -146,7 +154,7 @@ src/
 ├── features/       # Feature modules (services, tasks, albnlb, nodes, ec2rds, welcome)
 ├── i18n/           # Internationalization (en, en-emoji)
 ├── layout/         # App shell (sidebar, tabs, breadcrumb)
-├── lib/            # Utilities, formatters, logger, update checker
+├── lib/            # Utilities, formatters, logger, updater
 └── store/          # Zustand state stores (config, navigation)
 src-tauri/          # Tauri/Rust backend (config, SSM, ECS exec, SFTP)
 ```

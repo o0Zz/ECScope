@@ -44,7 +44,8 @@
     "selectCluster": "Select a cluster"
   },
   "update": {
-    "available": "Update available: {{version}}"
+    "ready": "Restart to update to v{{version}}",
+    "hint": "The update is downloaded. It also installs when you close ECScope."
   },
   "tabs": {
     "services": "Services",

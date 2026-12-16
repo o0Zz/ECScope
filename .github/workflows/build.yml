@@ -12,7 +12,29 @@ permissions:
   contents: write
 
 jobs:
+  # The draft every platform uploads to. Users are offered the update once it is published.
+  draft:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    outputs:
+      id: ${{ steps.create.outputs.id }}
+    steps:
+      - name: Create draft GitHub Release
+        id: create
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="$GITHUB_REF_NAME" \
+            -f name="ECScope $GITHUB_REF_NAME" \
+            -f body="See the assets below to download and install ECScope." \
+            -F draft=true --jq .id)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: draft
+    # `draft` is skipped outside tags, which would skip this job too
+    if: ${{ !failure() && !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -61,6 +83,7 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      # Updater artifacts need the signing key, so only releases build them
       - name: Set version from tag
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
@@ -68,14 +91,19 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           npm pkg set version="$VERSION"
           cd src-tauri
-          contents=$(cat tauri.conf.json | jq --arg v "$VERSION" '.version = $v')
+          contents=$(cat tauri.conf.json | jq --arg v "$VERSION" '.version = $v | .bundle.createUpdaterArtifacts = true')
           echo "$contents" > tauri.conf.json
 
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@v1
         env:
           ECSCOPE_VERSION: ${{ github.ref_name }}
+          GITHUB_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
+          # On a tag: uploads the installers and the signed latest.json read by the in-app updater
+          releaseId: ${{ needs.draft.outputs.id }}
           args: ${{ matrix.args }}
 
       - name: Upload build artifacts
@@ -90,29 +118,3 @@ jobs:
             src-tauri/target/**/release/bundle/rpm/*.rpm
             src-tauri/target/**/release/bundle/appimage/*.AppImage
           if-no-files-found: error
-
-  release:
-    if: github.ref_type == 'tag'
-    needs: build
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Download build artifacts
-        uses: actions/download-artifact@v8
-        with:
-          path: dist
-
-      - name: Draft GitHub Release
-        uses: softprops/action-gh-release@v3
-        with:
-          draft: true
-          name: "ECScope ${{ github.ref_name }}"
-          tag_name: ${{ github.ref_name }}
-          body: "See the assets below to download and install ECScope."
-          files: |
-            dist/**/*.msi
-            dist/**/*.exe
-            dist/**/*.dmg
-            dist/**/*.deb
-            dist/**/*.rpm
-            dist/**/*.AppImage

@@ -2,7 +2,6 @@
     "refreshPeriodSeconds": 10,
     "theme": "light",
     "language": "en",
-    "updateUrl": "https://raw.githubusercontent.com/o0Zz/ECScope/main/latest.json",
     "clusters": [
         {
             "profile": "my-profile1",

@@ -5,24 +5,34 @@ import { useConfigStore } from "@/store/config";
 import { cn } from "@/lib/utils";
 import { createLogger } from "@/lib/logger";
 import { Server, ChevronLeft, ChevronRight, Box, AlertCircle, Loader2, ArrowUpCircle } from "lucide-react";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { useMutation } from "@tanstack/react-query";
+import { restartToUpdate } from "@/lib/updater";
 import { SsoLoginButton } from "@/components/SsoLoginButton";
 
 const logger = createLogger("Sidebar");
 
 function UpdateBanner() {
     const { t } = useTranslation();
-    const updateAvailable = useConfigStore((s) => s.updateAvailable);
-    if (!updateAvailable) return null;
+    const updateReady = useConfigStore((s) => s.updateReady);
+    const restart = useMutation({ mutationFn: restartToUpdate });
+    if (!updateReady) return null;
     return (
-        <button
-            onClick={() => openUrl(updateAvailable.url)}
-            className="flex items-center gap-2 border-t border-border px-3 py-2 text-xs text-primary hover:bg-accent transition-colors"
-            title={updateAvailable.url}
-        >
-            <ArrowUpCircle className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{t("update.available", { version: updateAvailable.version })}</span>
-        </button>
+        <div className="border-t border-border">
+            <button
+                onClick={() => restart.mutate()}
+                disabled={restart.isPending}
+                className="flex w-full items-center gap-2 px-3 py-2 text-xs text-primary hover:bg-accent transition-colors disabled:opacity-50"
+                title={t("update.hint")}
+            >
+                <ArrowUpCircle className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
+                    {restart.isPending ? t("common.working") : t("update.ready", { version: updateReady })}
+                </span>
+            </button>
+            {restart.error && (
+                <div className="break-words px-3 pb-2 text-[11px] text-destructive">{String(restart.error)}</div>
+            )}
+        </div>
     );
 }
 

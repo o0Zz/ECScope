@@ -134,7 +134,7 @@ npx tauri build
 git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
-CI builds every platform into a draft GitHub Release. Installed apps update once you publish it.
+CI builds every platform into a draft GitHub Release, then publishes it once they all succeed. Installed apps then update. If a platform fails, re-run the failed jobs.
 
 Updates are signed: CI needs the `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` repository secrets. Their public key is in `src-tauri/tauri.conf.json`. If the private key is lost, installed apps can no longer update.
 

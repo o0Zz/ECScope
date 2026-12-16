@@ -12,7 +12,7 @@ permissions:
   contents: write
 
 jobs:
-  # The draft every platform uploads to. Users are offered the update once it is published.
+  # The draft every platform uploads to, published by `publish` once they all succeed.
   draft:
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
@@ -118,3 +118,13 @@ jobs:
             src-tauri/target/**/release/bundle/rpm/*.rpm
             src-tauri/target/**/release/bundle/appimage/*.AppImage
           if-no-files-found: error
+
+  # Users are offered the update from here on. Skipped outside tags, or if a platform failed.
+  publish:
+    needs: [draft, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/${{ needs.draft.outputs.id }}" -F draft=false --silent

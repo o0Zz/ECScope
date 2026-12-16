@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ecsApi } from "@/api";
 import type { VpcEc2Instance, RdsInstance } from "@/api/types";
@@ -7,10 +7,11 @@ import { useConfigStore } from "@/store/config";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Ec2MetricsChart } from "@/components/Ec2MetricsChart";
 import { RdsMetricsChart } from "@/components/RdsMetricsChart";
-import { Monitor, Database, ChevronDown, ExternalLink } from "lucide-react";
+import { Monitor, Database, ChevronDown, ExternalLink, Terminal, AlertCircle } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
 import { cn } from "@/lib/utils";
 import { formatAge } from "@/lib/format";
+import { invoke } from "@/lib/logger";
 import { useState, memo } from "react";
 import { ec2InstanceUrl, rdsInstanceUrl, openAwsUrl } from "@/lib/aws-urls";
 import { SecurityGroupsPanel } from "./SecurityGroupsPanel";
@@ -64,9 +65,13 @@ export function Ec2RdsDashboard() {
 
 /* ─── EC2 Instances Section ─────────────────────────────── */
 
+function isWindowsPlatform(platform: string): boolean {
+    return platform.toLowerCase().includes("windows");
+}
+
 function PlatformIcon({ platform }: { platform: string }) {
     const { t } = useTranslation();
-    const isWindows = platform.toLowerCase().includes("windows");
+    const isWindows = isWindowsPlatform(platform);
     return (
         <span
             aria-label={isWindows ? t("ec2.windows") : t("ec2.linux")}
@@ -143,6 +148,9 @@ const Ec2InstancesSection = memo(function Ec2InstancesSection({
                                 <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">
                                     {t("ec2.columns.age")}
                                 </th>
+                                <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">
+                                    {t("ec2.columns.actions")}
+                                </th>
                                 <th className="w-8 px-4 py-2.5" />
                             </tr>
                         </thead>
@@ -171,6 +179,59 @@ const Ec2InstancesSection = memo(function Ec2InstancesSection({
         </div>
     );
 });
+
+function Ec2SessionActions({ instance: inst }: { instance: VpcEc2Instance }) {
+    const { t } = useTranslation();
+    const activeCluster = useConfigStore((s) => s.activeCluster);
+    const params = {
+        instance_id: inst.instanceId,
+        profile: activeCluster?.profile ?? "",
+        region: activeCluster?.region ?? "us-east-1",
+    };
+    const shellMutation = useMutation({ mutationFn: () => invoke<void>("open_ssm_session", { params }) });
+    const rdpMutation = useMutation({ mutationFn: () => invoke<void>("open_rdp_session", { params }) });
+    const error = shellMutation.error ?? rdpMutation.error;
+    const buttonClass =
+        "flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50";
+
+    return (
+        <div className="flex flex-col items-end gap-1">
+            <div className="flex items-center gap-1.5">
+                <button
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        shellMutation.mutate();
+                    }}
+                    className={buttonClass}
+                    title={t("tasks.actions.ssmConnect", { id: inst.instanceId })}
+                >
+                    <Terminal className="h-3 w-3" />
+                    {t("ec2.connect")}
+                </button>
+                {isWindowsPlatform(inst.platform) && (
+                    <button
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            rdpMutation.mutate();
+                        }}
+                        disabled={rdpMutation.isPending}
+                        className={buttonClass}
+                        title={t("ec2.rdpTitle", { id: inst.instanceId })}
+                    >
+                        <Monitor className="h-3 w-3" />
+                        {rdpMutation.isPending ? t("common.working") : t("ec2.rdp")}
+                    </button>
+                )}
+            </div>
+            {error && (
+                <div className="flex max-w-xs items-start gap-1.5 text-xs text-destructive">
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span className="break-words">{String(error)}</span>
+                </div>
+            )}
+        </div>
+    );
+}
 
 const Ec2InstanceRow = memo(function Ec2InstanceRow({
     instance: inst,
@@ -232,6 +293,7 @@ const Ec2InstanceRow = memo(function Ec2InstanceRow({
                 <td className="px-4 py-2.5 text-xs text-muted-foreground">
                     {inst.launchTime ? formatAge(inst.launchTime) : "—"}
                 </td>
+                <td className="px-4 py-2.5">{inst.state === "running" && <Ec2SessionActions instance={inst} />}</td>
                 <td className="px-4 py-2.5">
                     <ChevronDown
                         className={cn("h-4 w-4 text-muted-foreground transition-transform", expanded && "rotate-180")}
@@ -241,7 +303,7 @@ const Ec2InstanceRow = memo(function Ec2InstanceRow({
 
             {expanded && (
                 <tr className="border-b border-border">
-                    <td colSpan={9} className="space-y-4 px-4 py-4">
+                    <td colSpan={10} className="space-y-4 px-4 py-4">
                         {inst.state !== "running" ? (
                             <div className="text-xs text-muted-foreground italic">
                                 {t("ec2.metricsUnavailable", { state: inst.state })}

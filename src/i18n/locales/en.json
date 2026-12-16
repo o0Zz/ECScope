@@ -290,8 +290,12 @@
       "privateIp": "Private IP",
       "publicIp": "Public IP",
       "platform": "Platform",
-      "age": "Age"
+      "age": "Age",
+      "actions": "Actions"
     },
+    "connect": "Connect",
+    "rdp": "RDP",
+    "rdpTitle": "Open RDP to {{id}} through an SSM tunnel",
     "copyPublicIp": "Copy public IP",
     "metricsUnavailable": "Metrics unavailable — instance is {{state}}."
   },

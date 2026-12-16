@@ -19,7 +19,7 @@ ECScope is a modern, cross-platform desktop application for exploring, monitorin
 - **Secret Management** — View and edit secret values in Secrets Manager, redeploy on change
 - **ALB / NLB Viewer** — Inspect load balancers, target groups, health checks, and request/latency/error metrics
 - **Node Viewer** — EC2 container instances, SSM terminal, SFTP file transfer, ASG scaling controls
-- **EC2 / RDS Dashboard** — VPC-filtered EC2 and RDS instances with CloudWatch metrics
+- **EC2 / RDS Dashboard** — VPC-filtered EC2 and RDS instances with CloudWatch metrics; SSM shell, and RDP over an SSM tunnel for Windows instances
 - **Deployment Management** — View deployment history with rollback capability
 - **Metrics Charting** — CloudWatch metrics with configurable time ranges (service, ALB, NLB, EC2, RDS)
 - **Auto-Update** — Checks for new versions and notifies in sidebar
@@ -34,6 +34,7 @@ ECScope is a modern, cross-platform desktop application for exploring, monitorin
 |------|---------|
 | **AWS CLI** | `msiexec.exe /i https://awscli.amazonaws.com/AWSCLIV2.msi` |
 | **SSM Plugin** | `winget install Amazon.SessionManagerPlugin` |
+| **RDP client** (only for RDP) | Windows: built in. macOS: Windows App (Mac App Store). Linux: FreeRDP SDL client (`sdl-freerdp3` or `sdl-freerdp`) |
 
 You need an AWS profile in `~/.aws/config` / `~/.aws/credentials`. Supported profile types:
 
@@ -53,6 +54,7 @@ On top of read access to ECS, EC2, ELBv2, RDS, CloudWatch, SSM and Secrets Manag
 | Task definition diff | `ecs:ListTaskDefinitions`, `ecs:DescribeTaskDefinition` |
 | Scheduled tasks (list) | `ecs:DescribeClusters`, `events:ListRuleNamesByTarget`, `events:DescribeRule`, `events:ListTargetsByRule`, `scheduler:ListSchedules`, `scheduler:GetSchedule` |
 | Scheduled tasks (actions) | `events:EnableRule`, `events:DisableRule`, `scheduler:UpdateSchedule`, `ecs:RunTask`, `iam:PassRole` (task/execution roles) |
+| EC2 shell / RDP | `ssm:StartSession` on the instance, plus the `AWS-StartPortForwardingSession` document for RDP |
 
 ### Installation
 

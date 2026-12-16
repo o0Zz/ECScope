@@ -4,7 +4,7 @@ use std::fs;
 use std::process::Command;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
 static CANCEL_FLAG: AtomicBool = AtomicBool::new(false);
 
@@ -643,6 +643,170 @@ async fn wait_for_port(port: u16, timeout_secs: u64) -> Result<(), String> {
     }
 }
 
+// ─── RDP via SSM port forwarding ──────────────────────────────────────────────
+//
+// SSM has no native RDP mode: open a tunnel (EC2:3389 → localhost:PORT), point the
+// local RDP client at it, and close the tunnel when the client exits.
+
+#[derive(Deserialize)]
+struct RdpParams {
+    instance_id: String,
+    profile: String,
+    region: String,
+}
+
+#[tauri::command]
+async fn open_rdp_session(params: RdpParams) -> Result<(), String> {
+    validate_profile(&params.profile)?;
+    let port = find_free_port()
+        .map_err(|e| format!("Could not find a free local port: {}", e))?;
+
+    let mut cmd = aws_cli();
+    cmd.args([
+        "ssm", "start-session",
+        "--target",        &params.instance_id,
+        "--document-name", "AWS-StartPortForwardingSession",
+        "--parameters",    &format!(
+            r#"{{"portNumber":["3389"],"localPortNumber":["{}"]}}"#,
+            port
+        ),
+        "--profile", &params.profile,
+        "--region",  &params.region,
+    ])
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped());
+    #[cfg(unix)]
+    cmd.process_group(0); // lets kill_process_tree reach session-manager-plugin
+
+    let mut tunnel = cmd.spawn()
+        .map_err(|e| format!("Failed to run AWS CLI (is it installed and on PATH?): {}", e))?;
+    let mut stdout = tokio::io::BufReader::new(tunnel.stdout.take().ok_or("No stdout handle")?);
+    let stderr_task = drain_stderr(tunnel.stderr.take().ok_or("No stderr handle")?);
+
+    let ready = tokio::time::timeout(
+        tokio::time::Duration::from_secs(30),
+        wait_for_tunnel_ready(&mut stdout),
+    )
+    .await;
+    match ready {
+        Ok(Ok(())) => {}
+        Ok(Err(output)) => {
+            // stdout is closed, so the CLI is exiting: let it finish writing its error.
+            let stderr = stderr_task.await.unwrap_or_default();
+            kill_process_tree(&mut tunnel).await;
+            let details = format!("{}\n{}", stderr.trim(), output.trim());
+            return Err(format!("SSM tunnel failed: {}", details.trim()));
+        }
+        Err(_) => {
+            kill_process_tree(&mut tunnel).await;
+            return Err("Timed out after 30s waiting for the SSM tunnel".to_string());
+        }
+    }
+
+    // Keep reading stdout: the plugin logs each connection and could die on a closed pipe.
+    tokio::spawn(async move {
+        let _ = tokio::io::copy(&mut stdout, &mut tokio::io::sink()).await;
+    });
+
+    let mut client = match start_rdp_client(port).await {
+        Ok(client) => client,
+        Err(e) => {
+            kill_process_tree(&mut tunnel).await;
+            return Err(e);
+        }
+    };
+
+    tokio::spawn(async move {
+        let _ = client.wait().await;
+        kill_process_tree(&mut tunnel).await;
+        #[cfg(target_os = "macos")]
+        let _ = fs::remove_file(rdp_file_path(port));
+    });
+
+    Ok(())
+}
+
+/// Read the session-manager-plugin output until it accepts connections.
+/// If the output ends first, returns what was printed as the error.
+async fn wait_for_tunnel_ready(reader: &mut (impl AsyncBufReadExt + Unpin)) -> Result<(), String> {
+    let mut output = String::new();
+    loop {
+        let line_start = output.len();
+        match reader.read_line(&mut output).await {
+            Ok(0) | Err(_) => return Err(output),
+            Ok(_) if output[line_start..].contains("Waiting for connections") => return Ok(()),
+            Ok(_) => {}
+        }
+    }
+}
+
+/// Kill a process and its children: `aws` runs the tunnel in a session-manager-plugin child.
+/// On Unix the process must lead its own process group.
+async fn kill_process_tree(child: &mut tokio::process::Child) {
+    if let Some(pid) = child.id() {
+        #[cfg(target_os = "windows")]
+        let _ = tokio::process::Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid.to_string()])
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .output()
+            .await;
+        #[cfg(unix)]
+        let _ = tokio::process::Command::new("kill")
+            .args(["-TERM", "--", &format!("-{}", pid)])
+            .output()
+            .await;
+    }
+    let _ = child.kill().await;
+}
+
+#[cfg(target_os = "windows")]
+async fn start_rdp_client(port: u16) -> Result<tokio::process::Child, String> {
+    tokio::process::Command::new("mstsc")
+        .arg(format!("/v:127.0.0.1:{}", port))
+        .spawn()
+        .map_err(|e| format!("Failed to start mstsc: {}", e))
+}
+
+#[cfg(target_os = "macos")]
+fn rdp_file_path(port: u16) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("ecscope-{}.rdp", port))
+}
+
+#[cfg(target_os = "macos")]
+async fn start_rdp_client(port: u16) -> Result<tokio::process::Child, String> {
+    let path = rdp_file_path(port);
+    fs::write(&path, format!("full address:s:127.0.0.1:{}\n", port))
+        .map_err(|e| format!("Failed to write {}: {}", path.display(), e))?;
+    let mut child = tokio::process::Command::new("open")
+        .arg("-W")
+        .arg(&path)
+        .spawn()
+        .map_err(|e| format!("Failed to run open: {}", e))?;
+
+    // `open` starts fine but exits right away with an error when no app handles .rdp files.
+    let early_exit = tokio::time::timeout(tokio::time::Duration::from_secs(2), child.wait()).await;
+    if matches!(early_exit, Ok(Ok(status)) if !status.success()) {
+        let _ = fs::remove_file(&path);
+        return Err("No RDP client found. Install Windows App from the Mac App Store.".to_string());
+    }
+    Ok(child)
+}
+
+#[cfg(target_os = "linux")]
+async fn start_rdp_client(port: u16) -> Result<tokio::process::Child, String> {
+    // The SDL client asks for the login in a window; xfreerdp would need a terminal.
+    for client in ["sdl-freerdp3", "sdl-freerdp"] {
+        if let Ok(child) = tokio::process::Command::new(client)
+            .arg(format!("/v:127.0.0.1:{}", port))
+            .spawn()
+        {
+            return Ok(child);
+        }
+    }
+    Err("No RDP client found. Install the FreeRDP SDL client (sdl-freerdp3 or sdl-freerdp).".to_string())
+}
+
 // ─── App entry point ──────────────────────────────────────────────────────────
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -669,6 +833,7 @@ pub fn run() {
             fetch_url,
             open_ssm_session,
             open_ecs_exec,
+            open_rdp_session,
             generate_ssh_keypair,
             sftp_download,
             sftp_upload,
@@ -676,4 +841,27 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wait_on(output: &str) -> Result<(), String> {
+        tauri::async_runtime::block_on(wait_for_tunnel_ready(&mut output.as_bytes()))
+    }
+
+    #[test]
+    fn tunnel_is_ready_once_it_waits_for_connections() {
+        let output = "\nStarting session with SessionId: me-123\n\
+                      Port 50000 opened for sessionId me-123.\n\
+                      Waiting for connections...\n";
+        assert_eq!(wait_on(output), Ok(()));
+    }
+
+    #[test]
+    fn tunnel_output_is_returned_when_it_ends_before_ready() {
+        let output = "Starting session with SessionId: me-123\nSetting up data channel failed\n";
+        assert_eq!(wait_on(output), Err(output.to_string()));
+    }
 }

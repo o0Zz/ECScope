@@ -47,6 +47,82 @@
     "ready": "🆕 Restart to update to v{{version}}",
     "hint": "The update is downloaded. It also installs when you close ECScope."
   },
+  "settings": {
+    "title": "⚙️ Settings",
+    "close": "Close (Esc)",
+    "pages": {
+      "general": {
+        "title": "General",
+        "intro": "Refresh, theme and language. Saved and applied at once."
+      },
+      "clusters": {
+        "title": "Clusters",
+        "intro": "The clusters in the sidebar. A change to the connected cluster applies the next time you connect to it."
+      },
+      "updates": {
+        "title": "Updates",
+        "intro": "ECScope downloads new versions from GitHub Releases in the background."
+      },
+      "about": {
+        "title": "About",
+        "intro": "Where ECScope keeps its settings."
+      }
+    },
+    "general": {
+      "refresh": "Refresh period (seconds)",
+      "refreshHint": "How often the tables reload from AWS.",
+      "theme": "Theme",
+      "dark": "Dark",
+      "light": "Light",
+      "language": "Language",
+      "languageHint": "With emoji: statuses start with an emoji.",
+      "languages": {
+        "en": "English",
+        "en-emoji": "English with emoji"
+      }
+    },
+    "clusters": {
+      "empty": "No cluster yet.",
+      "add": "Add a cluster",
+      "edit": "Edit",
+      "remove": "Remove",
+      "moveUp": "Move up",
+      "moveDown": "Move down",
+      "removeTitle": "Remove this cluster?",
+      "removeMessage": "It disappears from the sidebar. Nothing changes in AWS.",
+      "nameRequired": "Cluster name is required.",
+      "profileRequired": "AWS profile is required.",
+      "nameTaken": "A cluster named {{name}} already exists.",
+      "noColor": "No color",
+      "colorNone": "None",
+      "fields": {
+        "clusterName": "ECS cluster name",
+        "profile": "AWS profile",
+        "region": "Region",
+        "group": "Sidebar group",
+        "sshUser": "SSH user (file transfer)",
+        "icon": "Icon (emoji)",
+        "color": "Color"
+      }
+    },
+    "updates": {
+      "version": "Installed version",
+      "check": "Check for updates",
+      "checkHint": "ECScope also checks at startup and every 6 hours.",
+      "checkNow": "Check now",
+      "checking": "Checking…",
+      "upToDate": "ECScope is up to date.",
+      "failed": "Could not check: {{error}}",
+      "ready": "Version {{version}} is downloaded",
+      "restart": "Restart to update",
+      "devBuild": "Updates are off in this build: only released versions update themselves."
+    },
+    "about": {
+      "configFile": "Config file",
+      "configFileHint": "The settings are saved in this file. You can also edit it by hand, then restart ECScope.",
+      "openFolder": "Show in folder"
+    }
+  },
   "tabs": {
     "services": "Services",
     "tasks": "Tasks",
@@ -63,7 +139,9 @@
     "title": "Welcome to ECScope",
     "connectedTo": "Connected to <1>{{profile}}</1> in <3>{{region}}</3>.",
     "clustersConfigured": "{{count}} cluster(s) configured. Select a cluster from the sidebar to get started.",
-    "selectCluster": "Select a cluster from the sidebar to get started."
+    "selectCluster": "Select a cluster from the sidebar to get started.",
+    "noClusters": "No cluster set up yet.",
+    "addCluster": "Add a cluster"
   },
   "cluster": {
     "cpu": "🖥️ Cluster CPU",

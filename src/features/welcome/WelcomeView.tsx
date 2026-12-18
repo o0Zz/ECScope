@@ -1,12 +1,14 @@
 import { Box, Loader2, AlertTriangle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useConfigStore } from "@/store/config";
+import { useNavigationStore } from "@/store/navigation";
 import { SsoLoginButton } from "@/components/SsoLoginButton";
 import exampleConfig from "../../../ecscope.config.json";
 
 export function WelcomeView() {
     const { t } = useTranslation();
     const { status, error, clusters, activeCluster, ssoLoginRequired } = useConfigStore();
+    const setSettingsOpen = useNavigationStore((s) => s.setSettingsOpen);
 
     return (
         <div className="flex h-full flex-col items-center justify-center gap-4 text-muted-foreground">
@@ -63,7 +65,15 @@ export function WelcomeView() {
                                 {t("welcome.clustersConfigured", { count: clusters.length })}
                             </p>
                         ) : (
-                            <p className="mt-1 text-sm">{t("welcome.selectCluster")}</p>
+                            <>
+                                <p className="mt-1 text-sm">{t("welcome.noClusters")}</p>
+                                <button
+                                    onClick={() => setSettingsOpen(true)}
+                                    className="mt-4 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+                                >
+                                    {t("welcome.addCluster")}
+                                </button>
+                            </>
                         )}
                     </div>
                 </>

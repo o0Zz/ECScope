@@ -4,7 +4,7 @@ import { useNavigationStore } from "@/store/navigation";
 import { useConfigStore } from "@/store/config";
 import { cn } from "@/lib/utils";
 import { createLogger } from "@/lib/logger";
-import { Server, ChevronLeft, ChevronRight, Box, AlertCircle, Loader2, ArrowUpCircle } from "lucide-react";
+import { Server, ChevronLeft, ChevronRight, Box, AlertCircle, Loader2, ArrowUpCircle, Settings } from "lucide-react";
 import { useMutation } from "@tanstack/react-query";
 import { restartToUpdate } from "@/lib/updater";
 import { SsoLoginButton } from "@/components/SsoLoginButton";
@@ -78,7 +78,7 @@ function SidebarFooter({ lastClickedCluster }: { lastClickedCluster: string | nu
 
 export function Sidebar() {
     const { t } = useTranslation();
-    const { selectedCluster, selectCluster, sidebarCollapsed, toggleSidebar } = useNavigationStore();
+    const { selectedCluster, selectCluster, sidebarCollapsed, toggleSidebar, setSettingsOpen } = useNavigationStore();
     const { clusters, connectToCluster, status } = useConfigStore();
     const [lastClickedCluster, setLastClickedCluster] = useState<string | null>(null);
 
@@ -114,19 +114,33 @@ export function Sidebar() {
             )}
         >
             {/* Header */}
-            <div className="flex items-center justify-between border-b border-border px-3 py-3">
+            <div
+                className={cn(
+                    "flex items-center justify-between border-b border-border px-3 py-3",
+                    sidebarCollapsed && "flex-col gap-1",
+                )}
+            >
                 {!sidebarCollapsed && (
                     <div className="flex items-center gap-2">
                         <Box className="h-5 w-5 text-primary" />
                         <span className="text-sm font-bold tracking-wide text-foreground">{t("sidebar.brand")}</span>
                     </div>
                 )}
-                <button
-                    onClick={toggleSidebar}
-                    className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-                >
-                    {sidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
-                </button>
+                <div className={cn("flex items-center gap-1", sidebarCollapsed && "flex-col")}>
+                    <button
+                        onClick={() => setSettingsOpen(true)}
+                        title={t("settings.title")}
+                        className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                    >
+                        <Settings className="h-4 w-4" />
+                    </button>
+                    <button
+                        onClick={toggleSidebar}
+                        className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                    >
+                        {sidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+                    </button>
+                </div>
             </div>
 
             {/* Cluster list */}

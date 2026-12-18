@@ -58,7 +58,7 @@ ECScope is a cross-platform desktop application (Tauri + React) for exploring, m
 
 ## Configuration
 
-App config loaded from `ecscope.config.json` (next to executable or CWD):
+App config in `~/.ecscope/ecscope.config.json`, edited from the Settings window (`src/features/settings/`); keys it doesn't know are kept on save:
 - `refreshPeriodSeconds` — polling interval
 - `theme` — `dark` or `light`
 - `language` — locale code (`en`, `en-emoji`)

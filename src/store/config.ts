@@ -1,7 +1,7 @@
 import { create } from "zustand";
-import type { ClusterConfig } from "@/config/config";
+import type { ClusterConfig, ParsedConfig, RawConfig } from "@/config/config";
 import type { ResolvedCredentials } from "@/config/aws-credentials";
-import { loadConfig, loadAwsFiles } from "@/config/config";
+import { loadConfig, loadAwsFiles, saveConfig } from "@/config/config";
 import { resolveCredentials, createCredentialProvider, SsoLoginRequiredError } from "@/config/aws-credentials";
 import { initAwsClients } from "@/api/clients";
 import { invoke } from "@tauri-apps/api/core";
@@ -19,6 +19,8 @@ function errorMessage(err: unknown): string {
 }
 
 interface ConfigState {
+    /** The config file as read, saved back with the settings' changes */
+    rawConfig: RawConfig;
     clusters: ClusterConfig[];
     /** Auto-refresh interval in milliseconds */
     refreshIntervalMs: number;
@@ -43,6 +45,8 @@ interface ConfigState {
 
     /** Load all cluster configs from the config file */
     initialize: () => Promise<void>;
+    /** Save settings to the config file and apply them. A cluster change applies at its next connection. */
+    saveSettings: (patch: Partial<ParsedConfig>) => Promise<void>;
     /** Connect to a specific cluster by name */
     connectToCluster: (clusterName: string) => Promise<void>;
     /** Run `aws sso login` for the current/last profile, then reconnect */
@@ -50,6 +54,7 @@ interface ConfigState {
 }
 
 export const useConfigStore = create<ConfigState>((set, get) => ({
+    rawConfig: {},
     clusters: [],
     refreshIntervalMs: 10_000,
     theme: "dark",
@@ -70,9 +75,10 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
         set({ status: "loading", error: null });
 
         try {
-            const config = await loadConfig();
+            const { config, raw } = await loadConfig();
             log.config.info(`Loaded ${config.clusters.length} clusters (refresh: ${config.refreshPeriodSeconds}s)`);
             set({
+                rawConfig: raw,
                 clusters: config.clusters,
                 refreshIntervalMs: config.refreshPeriodSeconds * 1000,
                 theme: config.theme,
@@ -85,6 +91,26 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
             log.config.error(`Failed to load configuration: ${message}`);
             set({ status: "error", error: message });
         }
+    },
+
+    saveSettings: async (patch) => {
+        const s = get();
+        const config: ParsedConfig = {
+            clusters: patch.clusters ?? s.clusters,
+            refreshPeriodSeconds: patch.refreshPeriodSeconds ?? s.refreshIntervalMs / 1000,
+            theme: patch.theme ?? s.theme,
+            language: patch.language ?? s.language,
+        };
+        const rawConfig = await saveConfig(s.rawConfig, config);
+        log.config.info(`Settings saved (${Object.keys(patch).join(", ")})`);
+        set({
+            rawConfig,
+            clusters: config.clusters,
+            refreshIntervalMs: config.refreshPeriodSeconds * 1000,
+            theme: config.theme,
+            language: config.language,
+        });
+        changeLanguage(config.language);
     },
 
     connectToCluster: async (clusterName: string) => {

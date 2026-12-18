@@ -19,60 +19,80 @@ struct AwsFiles {
     config: String,
 }
 
-/// Copy the config out of the macOS app bundle, which every update replaces. Never overwrites `home`.
-#[cfg(any(target_os = "macos", test))]
-fn keep_bundle_config(bundle: &std::path::Path, home: &std::path::Path) -> std::io::Result<()> {
-    if home.exists() || !bundle.exists() {
+/// The config the app reads and the settings page writes: `~/.ecscope/ecscope.config.json` on every OS,
+/// because the install folder is read-only (MSI, deb, rpm) or replaced by updates (macOS bundle).
+fn config_path() -> Result<std::path::PathBuf, String> {
+    let home = dirs::home_dir().ok_or("Cannot determine home directory")?;
+    Ok(home.join(".ecscope").join("ecscope.config.json"))
+}
+
+/// Where the config lived before `~/.ecscope`: next to the executable, else the working directory.
+fn legacy_config_paths() -> Vec<std::path::PathBuf> {
+    [
+        std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())),
+        std::env::current_dir().ok(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|d| d.join("ecscope.config.json"))
+    .collect()
+}
+
+/// Copy the first legacy config found to `config`, once: never overwrites `config`.
+fn adopt_legacy_config(legacy: &[std::path::PathBuf], config: &std::path::Path) -> std::io::Result<()> {
+    if config.exists() {
         return Ok(());
     }
-    if let Some(dir) = home.parent() {
+    let Some(old) = legacy.iter().find(|p| p.exists()) else {
+        return Ok(());
+    };
+    if let Some(dir) = config.parent() {
         fs::create_dir_all(dir)?;
     }
-    fs::copy(bundle, home).map(|_| ())
+    fs::copy(old, config).map(|_| ())
+}
+
+/// Replace `path` with `content` through a temporary file, so a failed write never leaves half a config.
+fn write_config(path: &std::path::Path, content: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, content)?;
+    fs::rename(&tmp, path)
+}
+
+/// The config file's content, or `None` when there is none yet (set up from the settings page).
+#[tauri::command]
+fn read_app_config() -> Result<Option<String>, String> {
+    let path = config_path()?;
+    adopt_legacy_config(&legacy_config_paths(), &path)
+        .map_err(|e| format!("Failed to copy the config to {}: {}", path.display(), e))?;
+    if !path.exists() {
+        return Ok(None);
+    }
+    fs::read_to_string(&path)
+        .map(Some)
+        .map_err(|e| format!("Failed to read {}: {}", path.display(), e))
 }
 
 #[tauri::command]
-fn read_app_config() -> Result<String, String> {
-    let next_to_exe = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("ecscope.config.json")));
+fn write_app_config(content: String) -> Result<(), String> {
+    let path = config_path()?;
+    write_config(&path, &content).map_err(|e| format!("Failed to save {}: {}", path.display(), e))
+}
 
-    #[cfg(target_os = "macos")]
-    let home = dirs::home_dir().map(|h| h.join(".ecscope").join("ecscope.config.json"));
-    #[cfg(target_os = "macos")]
-    if let (Some(bundle), Some(home)) = (&next_to_exe, &home) {
-        keep_bundle_config(bundle, home)
-            .map_err(|e| format!("Failed to copy the config to {}: {}", home.display(), e))?;
-    }
+#[tauri::command]
+fn app_config_path() -> Result<String, String> {
+    config_path().map(|p| p.display().to_string())
+}
 
-    let candidates = vec![
-        #[cfg(target_os = "macos")]
-        home,
-        next_to_exe,
-        std::env::current_dir()
-            .ok()
-            .map(|d| d.join("ecscope.config.json")),
-    ];
-
-    let resolved: Vec<_> = candidates.into_iter().flatten().collect();
-
-    for candidate in &resolved {
-        if candidate.exists() {
-            return fs::read_to_string(candidate).map_err(|e| {
-                format!("Failed to read {}: {}", candidate.display(), e)
-            });
-        }
-    }
-
-    let searched = resolved
-        .iter()
-        .map(|p| format!("  - {}", p.display()))
-        .collect::<Vec<_>>()
-        .join("\n");
-    Err(format!(
-        "ecscope.config.json not found.\nSearched locations:\n{}\nPlace the file in one of these locations.",
-        searched
-    ))
+/// Show the config file in Explorer / Finder / the file manager.
+#[tauri::command]
+fn reveal_app_config() -> Result<(), String> {
+    let path = config_path()?;
+    let target = if path.exists() { path } else { path.parent().unwrap().to_path_buf() };
+    tauri_plugin_opener::reveal_item_in_dir(&target).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -827,6 +847,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             read_app_config,
+            write_app_config,
+            app_config_path,
+            reveal_app_config,
             read_aws_files,
             export_aws_credentials,
             aws_sso_login,
@@ -851,23 +874,54 @@ mod tests {
         tauri::async_runtime::block_on(wait_for_tunnel_ready(&mut output.as_bytes()))
     }
 
-    #[test]
-    fn bundle_config_is_copied_home_once() {
-        let dir = std::env::temp_dir().join(format!("ecscope-test-{}", std::process::id()));
-        let (bundle, home) = (dir.join("bundle.json"), dir.join(".ecscope").join("home.json"));
+    fn test_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("ecscope-test-{}-{}", std::process::id(), name));
+        let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
-        keep_bundle_config(&bundle, &home).unwrap();
-        assert!(!home.exists(), "nothing to copy");
+    #[test]
+    fn legacy_config_is_copied_once_and_never_overwrites() {
+        let dir = test_dir("adopt");
+        let legacy = [dir.join("exe").join("ecscope.config.json"), dir.join("cwd.json")];
+        let config = dir.join(".ecscope").join("ecscope.config.json");
 
-        fs::write(&bundle, "first").unwrap();
-        keep_bundle_config(&bundle, &home).unwrap();
-        assert_eq!(fs::read_to_string(&home).unwrap(), "first");
+        adopt_legacy_config(&legacy, &config).unwrap();
+        assert!(!config.exists(), "nothing to copy");
 
-        fs::write(&bundle, "second").unwrap();
-        keep_bundle_config(&bundle, &home).unwrap();
-        assert_eq!(fs::read_to_string(&home).unwrap(), "first", "the home config is never overwritten");
+        fs::write(&legacy[1], "from cwd").unwrap();
+        adopt_legacy_config(&legacy, &config).unwrap();
+        assert_eq!(fs::read_to_string(&config).unwrap(), "from cwd");
 
+        fs::create_dir_all(dir.join("exe")).unwrap();
+        fs::write(&legacy[0], "next to exe").unwrap();
+        adopt_legacy_config(&legacy, &config).unwrap();
+        assert_eq!(fs::read_to_string(&config).unwrap(), "from cwd", "an existing config is never overwritten");
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn next_to_exe_wins_over_cwd() {
+        let dir = test_dir("order");
+        let legacy = [dir.join("exe.json"), dir.join("cwd.json")];
+        let config = dir.join("home").join("ecscope.config.json");
+        fs::write(&legacy[0], "exe").unwrap();
+        fs::write(&legacy[1], "cwd").unwrap();
+        adopt_legacy_config(&legacy, &config).unwrap();
+        assert_eq!(fs::read_to_string(&config).unwrap(), "exe");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn saving_creates_the_folder_then_replaces_the_file() {
+        let dir = test_dir("write");
+        let config = dir.join(".ecscope").join("ecscope.config.json");
+        write_config(&config, "{\"a\":1}").unwrap();
+        write_config(&config, "{\"a\":2}").unwrap();
+        assert_eq!(fs::read_to_string(&config).unwrap(), "{\"a\":2}");
+        assert!(!config.with_extension("json.tmp").exists(), "no temporary file left");
         fs::remove_dir_all(&dir).unwrap();
     }
 

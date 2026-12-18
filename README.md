@@ -63,7 +63,9 @@ Download the latest release from the [Releases](https://github.com/o0Zz/ECScope/
 
 ### Configuration
 
-Create an `ecscope.config.json` file next to the executable (or in the current working directory). On macOS use `~/.ecscope/ecscope.config.json`: updates replace the app bundle, so a config found inside it is copied there once and then ignored.
+Open **Settings** (gear at the top of the sidebar) to add clusters and change the options below. They are saved in `~/.ecscope/ecscope.config.json`, which you can also edit by hand, then restart ECScope.
+
+Older versions read `ecscope.config.json` next to the executable or in the working directory: on first launch, that file is copied to `~/.ecscope` once, and only the copy is read afterwards.
 
 ```json
 {

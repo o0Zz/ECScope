@@ -1,5 +1,6 @@
 import { Sidebar } from "@/layout/Sidebar";
 import { MainPanel } from "@/layout/MainPanel";
+import { SettingsDialog } from "@/features/settings/SettingsDialog";
 import { useEffect } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useConfigStore } from "@/store/config";
@@ -21,6 +22,7 @@ export default function App() {
             <main className="flex-1 overflow-hidden">
                 <MainPanel />
             </main>
+            <SettingsDialog />
         </div>
     );
 }
